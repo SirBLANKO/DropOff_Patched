@@ -24,15 +24,7 @@
 
 **Expected behavior:** The app only lets a signed-in student download files they uploaded, and nothing outside `data/uploads/` can ever be downloaded.
 
-**Observed behavior before the patch:**
-
-![Before patch screenshot 1](before-1.png)
-
-![Before patch screenshot 2](before-2.png)
-
-![Before patch screenshot 3](before-3.png)
-
-Before the patch, all three download requests returned a file with `200 OK` and no login. The grader file contained the text "TA only. Makeup window for Lab 2 is Thursday 6pm. Release code DROP-5521." The downloaded `stolen.db` starts with `SQLite format 3`, which shows it is the real database. Signed in as Devon, uploading a file named `../private/grader.txt` replaced the TA file, and uploading `lab1-maya.txt` replaced Maya's submission. Both files now read "overwritten by devon".
+**Observed behavior before the patch:** Before the patch, all three download requests returned a file with `200 OK` and no login. The grader file contained the text "TA only. Makeup window for Lab 2 is Thursday 6pm. Release code DROP-5521." The downloaded `stolen.db` starts with `SQLite format 3`, which shows it is the real database. Signed in as Devon, uploading a file named `../private/grader.txt` replaced the TA file, and uploading `lab1-maya.txt` replaced Maya's submission. Both files now read "overwritten by devon".
 
 **Cause:** User input becomes part of a file path before the path is checked. `../` moves up out of the uploads folder. If `name` is an absolute path, `os.path.join` ignores the uploads folder entirely. Since the route never looks at the `files` table, it also has no idea who owns a file.
 
@@ -113,17 +105,7 @@ The patched upload route saves every file under a random name chosen by the serv
 - **`upload()`:** replaced the browser-supplied filename on disk with a random server-generated name.
 - **`templates/home.html`:** the download link changed from `/download?name={{ f.stored_name }}` to `/download/{{ f.id }}`.
 
-**Observed behavior after the patch:**
-
-![After patch screenshot 1](after-1.png)
-
-![After patch screenshot 2](after-2.png)
-
-![After patch screenshot 3](after-3.png)
-
-![After patch screenshot 4](after-4.png)
-
-After the patch, the traversal requests return 404 Not Found in both the browser and curl. Downloading a file without signing in redirects to the sign-in page, and Devon gets "That file is not in your drop." when he asks for Maya's file. Devon's malicious uploads are saved as his own files, while `grader.txt` and Maya's `lab1-maya.txt` keep their original contents. Maya can still upload a file and see it in her list under its original name. The download links now use the file id (`/download/4`).
+**Observed behavior after the patch:** After the patch, the traversal requests return 404 Not Found in both the browser and curl. Downloading a file without signing in redirects to the sign-in page, and Devon gets "That file is not in your drop." when he asks for Maya's file. Devon's malicious uploads are saved as his own files, while `grader.txt` and Maya's `lab1-maya.txt` keep their original contents. Maya can still upload a file and see it in her list under its original name. The download links now use the file id (`/download/4`).
 
 ## Exact test requests
 
