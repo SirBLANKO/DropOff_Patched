@@ -105,7 +105,7 @@ The patched upload route saves every file under a random name chosen by the serv
 - **`upload()`:** replaced the browser-supplied filename on disk with a random server-generated name.
 - **`templates/home.html`:** the download link changed from `/download?name={{ f.stored_name }}` to `/download/{{ f.id }}`.
 
-**Observed behavior after the patch:** After the patch, the traversal requests return 404 Not Found in both the browser and curl. Downloading a file without signing in redirects to the sign-in page, and Devon gets "That file is not in your drop." when he asks for Maya's file. Devon's malicious uploads are saved as his own files, while `grader.txt` and Maya's `lab1-maya.txt` keep their original contents. Maya can still upload a file and see it in her list under its original name. The download links now use the file id (`/download/4`).
+**Observed behavior after the patch:** After the patch, the traversal requests return 404 Not Found in both the browser and curl. Downloading a file without signing in redirects to the sign-in page, and Devon gets "That file is not in your drop." when he asks for Maya's file. Devon's malicious uploads are saved as his own files, while `grader.txt` and Maya's `lab1-maya.txt` keep their original contents. Maya can still upload a file and see it in her list under its original name. The download links now use the file id (for example `/download/2`).
 
 ## Exact test requests
 
