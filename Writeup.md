@@ -1,36 +1,54 @@
-# DropOff: Path traversal in file download and upload
+# DropOff: Path Traversal in File Download and Upload
 
-**Location:** The `download()` and `upload()` functions in `app.py`.
+**Location:** `download()` and `upload()` in `app.py`
 
-**Problem:** The download route takes a filename from the URL (`name`) and joins it directly onto the uploads folder path. The upload route uses the filename sent by the browser as the path on disk. Neither route checks that the final path stays inside `data/uploads/`. The download route also does not require a login or check who owns the file.
+## Problem
 
-**Impact:**
-- A visitor who is not signed in can read any file the server can read, including:
-  - the TA-only `data/private/grader.txt`, which contains the Lab 2 release code
-  - the SQLite database with every username and password hash
-  - the app's source code
-- Anyone can download another student's submission by its filename.
-- A signed-in student can overwrite files outside the drop folder or replace another student's submission.
+The download route built a file path by joining the `name` query parameter directly to the uploads directory. The upload route used the browser-provided filename as the destination on disk. Neither route verified that the final path stayed inside `data/uploads/`.
 
-**Live Demo:** https://dropoff-patched-v9bh.onrender.com
+Download also did not require authentication or verify which user owned a file.
 
-## Steps to reproduce:
+## Impact
 
-1. Run the original, unpatched application locally and open http://localhost:3000.
-2. Do not sign in.
-3. Visit `http://localhost:3000/download?name=lab1-maya.txt` and observe that Maya's lab file downloads even though no one is signed in.
-4. Visit `http://localhost:3000/download?name=..%2Fprivate%2Fgrader.txt` and observe that the TA-only file downloads.
-5. Visit `http://localhost:3000/download?name=..%2Fdropoff.db` and observe that the whole database downloads.
+- Anyone could read server files, including the TA-only `data/private/grader.txt`, the SQLite database, and application source code.
+- Signed-out visitors could download another student's submission.
+- A signed-in student could overwrite files outside the uploads folder or replace another student's submission.
 
-**Expected behavior:** The app only lets a signed-in student download files they uploaded, and nothing outside `data/uploads/` can ever be downloaded.
+**Live demo:** https://dropoff-patched-v9bh.onrender.com
 
-**Observed behavior before the patch:** Before the patch, all three download requests returned a file with `200 OK` and no login. The grader file contained the text "TA only. Makeup window for Lab 2 is Thursday 6pm. Release code DROP-5521." The downloaded `stolen.db` starts with `SQLite format 3`, which shows it is the real database. Signed in as Devon, uploading a file named `../private/grader.txt` replaced the TA file, and uploading `lab1-maya.txt` replaced Maya's submission. Both files now read "overwritten by devon".
+## Reproduction
 
-**Cause:** User input becomes part of a file path before the path is checked. `../` moves up out of the uploads folder. If `name` is an absolute path, `os.path.join` ignores the uploads folder entirely. Since the route never looks at the `files` table, it also has no idea who owns a file.
+The original application was run locally at `http://localhost:3000` while signed out:
 
-## Code Examples
+1. `/download?name=lab1-maya.txt` downloaded Maya's lab file.
+2. `/download?name=..%2Fprivate%2Fgrader.txt` downloaded the TA-only grader file.
+3. `/download?name=..%2Fdropoff.db` downloaded the database.
 
-### Vulnerable Code (Before Patch)
+The grader file contained: `TA only. Makeup window for Lab 2 is Thursday 6pm. Release code DROP-5521.` The database began with `SQLite format 3`, confirming that it was a real database copy.
+
+A signed-in student named Devon also uploaded files named `../private/grader.txt` and `lab1-maya.txt`. Both uploads replaced existing files, and those files were left containing `overwritten by devon`.
+
+## Before the Patch
+
+The download route trusted the URL for the full path:
+
+```python
+@app.get("/download")
+def download(name: str):
+    path = os.path.join(str(UPLOADS), name)
+    if not os.path.isfile(path):
+        return HTMLResponse("That file is not in the drop.", status_code=404)
+    return FileResponse(path, filename=os.path.basename(name))
+```
+
+For example, `/download?name=../private/grader.txt` produced:
+
+```text
+data/uploads/../private/grader.txt -> data/private/grader.txt
+```
+
+The upload route also trusted the browser:
+
 ```python
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(...)):
@@ -38,146 +56,94 @@ async def upload(request: Request, file: UploadFile = File(...)):
     if not user:
         return RedirectResponse("/login", status_code=303)
     original = file.filename or "upload.bin"
-    stored = original                      # Unsafe: the browser picks the path on disk
+    stored = original
     dest = UPLOADS / stored
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(await file.read())
-    ...
-
-
-@app.get("/download")
-def download(name: str):                   # Unsafe: no login check, no owner check
-    path = os.path.join(str(UPLOADS), name)  # Unsafe: name can contain ../ or be absolute
-    if not os.path.isfile(path):
-        return HTMLResponse("That file is not in the drop.", status_code=404)
-    return FileResponse(path, filename=os.path.basename(name))
 ```
 
-In this vulnerable version, the `name` query parameter goes straight into the path. An attacker can request `?name=../private/grader.txt`, and the path becomes:
+Here, `../` or an absolute filename could move a write outside the uploads folder.
 
+## Fix
+
+Downloads now use a numeric file ID. The route requires authentication, checks the `files` table for a matching owner, and confirms that the resolved path is inside `data/uploads/`:
+
+```python
+@app.get("/download/{file_id}")
+def download(request: Request, file_id: int):
+    user = current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM files WHERE id = ? AND user_id = ?",
+            (file_id, user["id"]),
+        ).fetchone()
+
+    if not row:
+        return HTMLResponse("That file is not in your drop.", status_code=404)
+
+    path = (UPLOADS / row["stored_name"]).resolve()
+    if path.parent != UPLOADS.resolve() or not path.is_file():
+        return HTMLResponse("That file is not in your drop.", status_code=404)
+
+    return FileResponse(path, filename=row["original_name"])
 ```
-data/uploads/../private/grader.txt  ->  data/private/grader.txt
-```
 
-The `../` climbs out of the uploads folder, so the server sends the TA-only file.
+Uploads now discard the browser-controlled path and save with a random server-generated name:
 
-### Patched Code (After Fix)
 ```python
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(...)):
     user = current_user(request)
     if not user:
         return RedirectResponse("/login", status_code=303)
-    # Keep only the last part of the name the browser sent (drops any "../" or folders).
+
     original = os.path.basename((file.filename or "").replace("\\", "/")) or "upload.bin"
-    # Save under a random name the server picks, so the user never chooses the path on disk.
     stored = uuid.uuid4().hex
     dest = UPLOADS / stored
     dest.write_bytes(await file.read())
-    ...
-
-
-@app.get("/download/{file_id}")
-def download(request: Request, file_id: int):
-    user = current_user(request)
-    if not user:
-        return RedirectResponse("/login", status_code=303)
-    # Look the file up by id AND owner, so you can only get your own files.
-    with db() as conn:
-        row = conn.execute(
-            "SELECT * FROM files WHERE id = ? AND user_id = ?", (file_id, user["id"])
-        ).fetchone()
-    if not row:
-        return HTMLResponse("That file is not in your drop.", status_code=404)
-    # Double check the final path is still inside the uploads folder.
-    path = (UPLOADS / row["stored_name"]).resolve()
-    if path.parent != UPLOADS.resolve() or not path.is_file():
-        return HTMLResponse("That file is not in your drop.", status_code=404)
-    return FileResponse(path, filename=row["original_name"])
 ```
 
-The patched download route no longer accepts a path at all. It takes a numeric file id, requires a signed-in user, and only finds the row if it belongs to that user. The path comes from the database, not the URL, and is checked to make sure it is still inside `data/uploads/`. Even if an attacker requests `?name=../private/grader.txt`, that route no longer exists, and `/download/{id}` only accepts a number.
+The original filename is kept in the database, where it is used only as the download name.
 
-The patched upload route saves every file under a random name chosen by the server (`uuid4`). The student's original filename is still saved in the database and used as the download name, so students keep their filename, but it can never pick where the file goes on disk.
+`templates/home.html` also changed from `/download?name={{ f.stored_name }}` to `/download/{{ f.id }}`.
 
-**Fix:**
-- **`download()`:** replaced the `name` path parameter with a file id. Added a login check, an owner check against the `files` table, and a check that the resolved path is inside the uploads folder.
-- **`upload()`:** replaced the browser-supplied filename on disk with a random server-generated name.
-- **`templates/home.html`:** the download link changed from `/download?name={{ f.stored_name }}` to `/download/{{ f.id }}`.
+## Test Requests
 
-**Observed behavior after the patch:** After the patch, the traversal requests return 404 Not Found in both the browser and curl. Downloading a file without signing in redirects to the sign-in page, and Devon gets "That file is not in your drop." when he asks for Maya's file. Devon's malicious uploads are saved as his own files, while `grader.txt` and Maya's `lab1-maya.txt` keep their original contents. Maya can still upload a file and see it in her list under its original name. The download links now use the file id (`/download/4`).
+Use cookies with the download and upload requests:
 
-## Exact test requests
-
-The following test requests are documented for reproducibility. Upload tests use `curl` because browsers strip folder names from uploaded files.
-
-**Sign in as Devon (saves a session cookie for the curl tests):**
-```
+```bash
+# Sign in as Devon
 curl -c cookies.txt -d "username=devon&password=campus123" http://localhost:3000/login
-```
 
-**Download another student's file while not signed in (expected after patch: 404):**
-```
-http://localhost:3000/download?name=lab1-maya.txt
-```
+# These traversal requests should return 404
+curl http://localhost:3000/download?name=lab1-maya.txt
+curl http://localhost:3000/download?name=..%2Fprivate%2Fgrader.txt
+curl http://localhost:3000/download?name=..%2Fdropoff.db
 
-**Download the TA file with traversal (expected after patch: 404):**
-```
-http://localhost:3000/download?name=..%2Fprivate%2Fgrader.txt
-```
-
-**Download the database with traversal (expected after patch: 404):**
-```
-http://localhost:3000/download?name=..%2Fdropoff.db
-```
-
-**Download Maya's file by id as Devon (expected after patch: "That file is not in your drop."):**
-```
+# Devon should not be able to download Maya's file
 curl -b cookies.txt http://localhost:3000/download/1
-```
 
-**Upload traversal to overwrite the TA file (expected after patch: grader.txt unchanged):**
-```
+# Upload names containing paths should not overwrite other files
 curl -b cookies.txt -F "file=@junk.txt;filename=../private/grader.txt" http://localhost:3000/upload
-```
-
-**Upload with the same name as Maya's file (expected after patch: Maya's file unchanged):**
-```
 curl -b cookies.txt -F "file=@junk.txt;filename=lab1-maya.txt" http://localhost:3000/upload
 ```
 
-## Hosted testing
+## Verification
 
-The request `/download?name=..%2Fprivate%2Fgrader.txt` returned HTTP 404 with `{"detail":"Not Found"}`, and no file was downloaded. The same happened for `..%2Fdropoff.db` and for Maya's `lab1-maya.txt`. Requesting `/download/1` while signed out redirected to the sign-in page, and signed in as Devon it returned "That file is not in your drop." Signed in as Maya, uploading a file and downloading it again worked, and the file kept its original name.
+Both versions were run in Docker and tested locally and on the hosted demo.
 
-## Normal functionality checks:
+After the patch:
 
-| Test | Actual result |
-|---|---|
-| Not signed in, download Maya's file by name | 404 Not Found. |
-| Not signed in, traversal to `grader.txt` | 404 Not Found. |
-| Not signed in, traversal to `dropoff.db` | 404 Not Found. |
-| Not signed in, `/download/1` | Redirected to the sign-in page. |
-| Devon downloads Maya's file by id | "That file is not in your drop." |
-| Devon uploads `../private/grader.txt` | Saved to Devon's drop as `grader.txt`; the TA file is unchanged. |
-| Devon uploads `lab1-maya.txt` | Saved as a separate file in Devon's drop; Maya's file is unchanged. |
-| Maya downloads the sample `lab1-maya.txt` | Downloaded with the correct name and contents. |
-| Maya uploads and downloads `Lab 2 & notes #1.pdf` | Listed and downloaded with the original name and contents. |
-| Devon's file list | Shows only Devon's uploads. |
-| Sign in with a wrong password | Rejected with an error message. |
-| `/health` | Returned `{"ok": true}`. |
+- Traversal requests to the grader file and database returned 404.
+- Requests for Maya's file while signed out returned 404.
+- Signed-out `/download/{id}` requests redirected to the login page.
+- Devon could not download Maya's file by ID.
+- Devon's traversal upload stayed in his own drop, and the TA file remained unchanged.
+- Devon's upload named `lab1-maya.txt` did not replace Maya's submission.
+- Maya could still upload, list, and download files under their original names.
+- Wrong passwords were rejected and `/health` returned `{"ok": true}`.
 
-## Summary
-
-The path traversal vulnerability in DropOff's file download and upload has been patched. The fix stops treating user input as a file path: downloads are looked up by id and owner in the database, and uploads are saved under random server-chosen names.
-
-**Key improvements:**
-- The download route no longer builds a path from the URL
-- Downloads require a signed-in user and only return that user's own files
-- The resolved path is checked to make sure it stays inside `data/uploads/`
-- Uploaded files get a random name on disk, so a filename can't overwrite other files
-- Students still see and download files under their original names
-
-**Verification status:**
-
-The unpatched and patched versions were each run in Docker and tested with the requests above. All twelve tests performed on the patched local application matched their expected results. The attack requests that worked before the patch now fail.
+All twelve patched tests passed. The vulnerability is fixed, and normal file uploads and downloads continue to work.
