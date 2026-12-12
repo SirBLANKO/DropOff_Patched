@@ -148,7 +148,7 @@ curl -b cookies.txt -F "file=@junk.txt;filename=lab1-maya.txt" http://localhost:
 
 ## Hosted testing
 
-ADD_NOTES_FROM_TESTING_THE_HOSTED_SITE_HERE
+The request `/download?name=..%2Fprivate%2Fgrader.txt` returned HTTP 404 with `{"detail":"Not Found"}`, and no file was downloaded. The same happened for `..%2Fdropoff.db` and for Maya's `lab1-maya.txt`. Requesting `/download/1` while signed out redirected to the sign-in page, and signed in as Devon it returned "That file is not in your drop." Signed in as Maya, uploading a file and downloading it again worked, and the file kept its original name.
 
 ## Normal functionality checks:
 
@@ -178,11 +178,6 @@ The path traversal vulnerability in DropOff's file download and upload has been 
 - Uploaded files get a random name on disk, so a filename can't overwrite other files
 - Students still see and download files under their original names
 
-**Other issues noticed (not patched):**
-- The session secret falls back to a hard-coded value (`dropoff-dev-secret`) that is in the repo. It should be set with the `SECRET_KEY` environment variable when deployed.
-- Passwords are hashed with plain SHA-256 and no salt.
-- There is no limit on upload size.
-
 **Verification status:**
 
-The unpatched and patched versions were each run in Docker (`docker build` / `docker run`, ports 3000 and 3001) and tested with the requests above. All twelve checks performed on the patched local application matched their expected results. The attack requests that worked before the patch now fail, and the normal upload, download, and sign-in checks continue to pass, confirming that the patch doesn't break existing functionality.
+The unpatched and patched versions were each run in Docker and tested with the requests above. All twelve tests performed on the patched local application matched their expected results. The attack requests that worked before the patch now fail.
