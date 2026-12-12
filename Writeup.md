@@ -150,7 +150,7 @@ curl -b cookies.txt -F "file=@junk.txt;filename=lab1-maya.txt" http://localhost:
 
 The request `/download?name=..%2Fprivate%2Fgrader.txt` returned HTTP 404 with `{"detail":"Not Found"}`, and no file was downloaded. The same happened for `..%2Fdropoff.db` and for Maya's `lab1-maya.txt`. Requesting `/download/1` while signed out redirected to the sign-in page, and signed in as Devon it returned "That file is not in your drop." Signed in as Maya, uploading a file and downloading it again worked, and the file kept its original name.
 
-## Normal functionality checks:
+## Normal functionality tests:
 
 | Test | Actual result |
 |---|---|
