@@ -1,8 +1,0 @@
-data/*.db
-data/uploads/*
-!data/uploads/.gitkeep
-__pycache__/
-*.pyc
-.env
-.venv/
-.DS_Store
