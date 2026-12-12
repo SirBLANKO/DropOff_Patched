@@ -24,7 +24,7 @@
 
 **Expected behavior:** The app only lets a signed-in student download files they uploaded, and nothing outside `data/uploads/` can ever be downloaded.
 
-**Observed behavior before the patch:** Before the patch, all three download requests returned a file with `200 OK` and no login. The grader file contained the text "TA only. Makeup window for Lab 2 is Thursday 6pm. Release code DROP-5521." The downloaded `stolen.db` starts with `SQLite format 3`, which shows it is the real database. Signed in as Devon, uploading a file named `../private/grader.txt` replaced the TA file, and uploading `lab1-maya.txt` replaced Maya's submission. Both files now read "overwritten by devon".
+**Observed behavior before the patch:** **Observed behavior before the patch:** Before the patch, all three download requests returned a file with `200 OK` and no login. The grader file contained the text "TA only. Makeup window for Lab 2 is Thursday 6pm. Release code DROP-5521." The downloaded `dropoff.db` starts with `SQLite format 3`, which shows it is the real database. Signed in as Devon, uploading a file named `../private/grader.txt` replaced the TA file, and uploading `lab1-maya.txt` replaced Maya's submission.
 
 **Cause:** User input becomes part of a file path before the path is checked. `../` moves up out of the uploads folder. If `name` is an absolute path, `os.path.join` ignores the uploads folder entirely. Since the route never looks at the `files` table, it also has no idea who owns a file.
 
