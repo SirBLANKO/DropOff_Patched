@@ -1,6 +1,7 @@
 import hashlib
 import os
 import sqlite3
+import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -136,10 +137,11 @@ async def upload(request: Request, file: UploadFile = File(...)):
     user = current_user(request)
     if not user:
         return RedirectResponse("/login", status_code=303)
-    original = file.filename or "upload.bin"
-    stored = original
+    # Keep only the last part of the name the browser sent (drops any "../" or folders).
+    original = os.path.basename((file.filename or "").replace("\\", "/")) or "upload.bin"
+    # Save under a random name the server picks, so the user never chooses the path on disk.
+    stored = uuid.uuid4().hex
     dest = UPLOADS / stored
-    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(await file.read())
     with db() as conn:
         conn.execute(
@@ -149,14 +151,26 @@ async def upload(request: Request, file: UploadFile = File(...)):
     return RedirectResponse("/", status_code=303)
 
 
-@app.get("/download")
-def download(name: str):
-    path = os.path.join(str(UPLOADS), name)
-    if not os.path.isfile(path):
-        return HTMLResponse("That file is not in the drop.", status_code=404)
-    return FileResponse(path, filename=os.path.basename(name))
+@app.get("/download/{file_id}")
+def download(request: Request, file_id: int):
+    user = current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    # Look the file up by id AND owner, so you can only get your own files.
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM files WHERE id = ? AND user_id = ?", (file_id, user["id"])
+        ).fetchone()
+    if not row:
+        return HTMLResponse("That file is not in your drop.", status_code=404)
+    # Double check the final path is still inside the uploads folder.
+    path = (UPLOADS / row["stored_name"]).resolve()
+    if path.parent != UPLOADS.resolve() or not path.is_file():
+        return HTMLResponse("That file is not in your drop.", status_code=404)
+    return FileResponse(path, filename=row["original_name"])
 
 
 @app.get("/health")
 def health():
     return {"ok": True}
+
